@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flappy Bhavya (Burning Candles)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap" rel="stylesheet">
+    
+    <!-- --- CSS STYLES --- --><style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #3b0764; /* Deeper purple for party feel */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            flex-direction: column;
+            padding: 10px;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 15px 30px rgba(0, 0, 0, 0.4);
+            border: 8px solid #fcd34d; /* Bright yellow border */
+            border-radius: 12px;
+            overflow: hidden;
+            touch-action: manipulation;
+            max-width: 400px;
+            width: 90vw; 
+            aspect-ratio: 4/6; 
+        }
+
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background-color: #a78bfa; /* Lighter purple sky */
+        }
+
+        #game-info {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            align-items: center;
+            pointer-events: none;
+            color: #fff;
+            text-shadow: 2px 2px 4px #00000080;
+            padding: 20px 0;
+            box-sizing: border-box;
+        }
+
+        .message-box {
+            background: rgba(0, 0, 0, 0.7);
+            border-radius: 10px;
+            padding: 20px 40px;
+            text-align: center;
+            border: 4px solid #fcd34d;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+            pointer-events: auto;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+        <div id="game-info">
+            <h1 class="text-4xl font-black text-yellow-300">FLAPPY BHAVYA!</h1>
+            <div id="overlay">
+                <!-- Content will be added by JavaScript for game start/over --></div>
+            <div id="scoreDisplay" class="text-6xl font-extrabold self-start pl-4 pt-4">
+                0
+            </div>
+        </div>
+    </div>
+
+    <div class="mt-4 text-white text-lg p-2 rounded-lg bg-gray-700/80 max-w-sm text-center">
+        Tap the screen or press the **SPACEBAR** to flap!
+    </div>
+
+    <!-- --- JAVASCRIPT LOGIC --- --><script>
+        (function() {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+            const overlay = document.getElementById('overlay');
+            const scoreDisplay = document.getElementById('scoreDisplay');
+            
+            const REFERENCE_WIDTH = 400;
+            let SCALE_FACTOR = 1; 
+
+            // =========================================================
+            // --- CUSTOMIZATION VARIABLES - TWEAK THESE VALUES! ---
+            // =========================================================
+            
+            // --- CUSTOM ASSET PATHS ---
+            const BIRD_IMAGE_URL = 'character.png'; 
+            const FLAP_SOUND_URL = 'flap.wav'; 
+            const SCORE_SOUND_URL = 'score.wav'; 
+            const GAMEOVER_SOUND_URL = 'gameover.wav'; 
+            
+            // --- DIFFICULTY & OBSTACLE SETTINGS (Relative to 400px width) ---
+            const PIPE_WIDTH_REF = 50;
+            const PIPE_GAP_REF = 240;      
+            const PIPE_SPEED_REF = 2.5;    
+            const PIPE_SPACING_REF = 200;  
+            const GROUND_HEIGHT_REF = 80;  
+            const CANDLE_CAP_HEIGHT_REF = 20; 
+            
+            // --- BIRD SETTINGS (Relative to 600px height) ---
+            const BIRD_RADIUS_REF = 30; // Increased size from 18 to 30
+            const BIRD_GRAVITY_REF = 0.4;
+            const BIRD_LIFT_REF = -8;
+
+            // --- COLOR SETTINGS (Birthday Theme) ---
+            const pipeBodyColor = '#fef08a'; // Yellow candle body
+            const pipeOutline = '#fcd34d'; // Darker yellow outline
+            const groundColor = '#34d399'; // Greenish ground, like a cake stand
+            const skyColorTop = '#a78bfa'; // Lighter purple sky
+            const skyColorBottom = '#8b5cf6'; // Deeper purple sky
+            const hatColor = '#ef4444'; // Red party hat
+            const hatStripeColor = '#fcd34d'; // Yellow stripe
+            const pompomColor = '#ffffff'; // White pompom
+
+            // =========================================================
+            // --- END CUSTOMIZATION VARIABLES ---
+            // =========================================================
+
+            let isPlaying = false;
+            let score = 0;
+            let pipes = [];
+            let frameCount = 0;
+            let lastTime = performance.now();
+            let groundX = 0; 
+
+            // Confetti animation variables
+            let confetti = [];
+            const MAX_CONFETTI = 50;
+            const CONFETTI_COLORS = ['#fcd34d', '#f87171', '#a78bfa', '#60a5fa', '#34d399', '#f0abfc']; 
+
+            // Scaled game constants
+            let PIPE_WIDTH, PIPE_GAP, PIPE_SPEED, PIPE_SPACING, GROUND_HEIGHT;
+            let BIRD_RADIUS, BIRD_GRAVITY, BIRD_LIFT;
+            let CANDLE_CAP_HEIGHT; 
+
+            // --- BIRD OBJECT ---
+            const bird = {
+                x: 0,
+                y: 0,
+                velocity: 0,
+                tilt: 0
+            };
+
+            // --- ASSET LOADING SETUP ---
+            let birdImage = new Image();
+            let isImageLoaded = false;
+            
+            let audioPlayers = {
+                flap: null,
+                score: null,
+                gameover: null
+            };
+
+            function setupImageLoader() {
+                birdImage.src = BIRD_IMAGE_URL;
+                birdImage.onload = () => { isImageLoaded = true; };
+                // Using fallback if image load fails
+                birdImage.onerror = () => { isImageLoaded = false; console.error(`Failed to load image from ${BIRD_IMAGE_URL}. Using fallback.`); }; 
+            }
+
+            function setupAudioPlayers() {
+                audioPlayers.flap = new Audio(FLAP_SOUND_URL);
+                audioPlayers.score = new Audio(SCORE_SOUND_URL);
+                audioPlayers.gameover = new Audio(GAMEOVER_SOUND_URL);
+
+                audioPlayers.flap.volume = 0.5;
+                audioPlayers.score.volume = 0.7;
+                audioPlayers.gameover.volume = 0.9;
+                
+                audioPlayers.flap.load();
+                audioPlayers.score.load();
+                audioPlayers.gameover.load();
+            }
+
+            // --- AUDIO PLAYING FUNCTIONS ---
+            
+            function playSound(audioPlayer) {
+                if (audioPlayer) {
+                    try {
+                        const soundClone = audioPlayer.cloneNode();
+                        soundClone.play().catch(e => {
+                            if (e.name !== "AbortError") {
+                                console.warn(`Could not play audio: ${e}`);
+                            }
+                        });
+                    } catch (e) {
+                        console.error("Error playing sound:", e);
+                    }
+                }
+            }
+
+            function playFlapSound() { playSound(audioPlayers.flap); }
+            function playScoreSound() { playSound(audioPlayers.score); }
+            function playGameOverSound() {
+                if (audioPlayers.gameover) {
+                    audioPlayers.gameover.currentTime = 0;
+                    audioPlayers.gameover.play().catch(e => console.warn("Failed to play game over sound:", e.message));
+                }
+            }
+
+
+            // --- RESPONSIVE CANVAS SIZING AND SCALING ---
+
+            function setCanvasSize() {
+                const container = document.getElementById('game-container');
+                
+                canvas.width = container.clientWidth;
+                canvas.height = container.clientHeight;
+
+                SCALE_FACTOR = canvas.width / REFERENCE_WIDTH;
+                
+                PIPE_WIDTH = PIPE_WIDTH_REF * SCALE_FACTOR;
+                PIPE_GAP = PIPE_GAP_REF * SCALE_FACTOR;
+                PIPE_SPEED = PIPE_SPEED_REF * SCALE_FACTOR;
+                PIPE_SPACING = PIPE_SPACING_REF * SCALE_FACTOR;
+                GROUND_HEIGHT = GROUND_HEIGHT_REF * SCALE_FACTOR;
+                CANDLE_CAP_HEIGHT = CANDLE_CAP_HEIGHT_REF * SCALE_FACTOR; 
+                
+                BIRD_RADIUS = BIRD_RADIUS_REF * SCALE_FACTOR;
+                BIRD_GRAVITY = BIRD_GRAVITY_REF * SCALE_FACTOR;
+                BIRD_LIFT = BIRD_LIFT_REF * SCALE_FACTOR;
+
+                bird.x = 50 * SCALE_FACTOR;
+                bird.y = canvas.height / 2;
+
+                scoreDisplay.style.fontSize = `${6 * SCALE_FACTOR}vw`;
+
+                // Reset confetti on resize for proper scaling
+                initConfetti();
+            }
+
+            // --- CONFETTI FUNCTIONS ---
+            function initConfetti() {
+                confetti = [];
+                for (let i = 0; i < MAX_CONFETTI; i++) {
+                    confetti.push({
+                        x: Math.random() * canvas.width,
+                        y: Math.random() * canvas.height,
+                        size: Math.random() * 8 + 4, // 4-12px
+                        color: CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+                        speedX: Math.random() * 2 - 1, // -1 to 1
+                        speedY: Math.random() * 2 + 1, // 1 to 3
+                        rotation: Math.random() * 360,
+                        rotationSpeed: Math.random() * 5 - 2.5
+                    });
+                }
+            }
+
+            function drawConfetti() {
+                confetti.forEach(flake => {
+                    ctx.save();
+                    ctx.translate(flake.x, flake.y);
+                    ctx.rotate(flake.rotation * Math.PI / 180);
+                    ctx.fillStyle = flake.color;
+                    ctx.fillRect(-flake.size / 2, -flake.size / 2, flake.size, flake.size); // Draw square confetti
+                    ctx.restore();
+                });
+            }
+
+            function updateConfetti() {
+                confetti.forEach(flake => {
+                    flake.x += flake.speedX * SCALE_FACTOR;
+                    flake.y += flake.speedY * SCALE_FACTOR;
+                    flake.rotation += flake.rotationSpeed;
+
+                    // Reset confetti if it goes off screen
+                    if (flake.y > canvas.height) {
+                        flake.y = -flake.size;
+                        flake.x = Math.random() * canvas.width;
+                        flake.speedX = Math.random() * 2 - 1;
+                        flake.rotation = Math.random() * 360;
+                    }
+                });
+            }
+
+
+            // --- DRAWING FUNCTIONS ---
+
+            function drawGround() {
+                const groundPattern = ctx.createLinearGradient(0, canvas.height - GROUND_HEIGHT, 0, canvas.height);
+                groundPattern.addColorStop(0, groundColor);
+                groundPattern.addColorStop(1, '#15803d'); // Darker green cake stand
+                ctx.fillStyle = groundPattern;
+
+                ctx.fillRect(0, canvas.height - GROUND_HEIGHT, canvas.width, GROUND_HEIGHT);
+                
+                ctx.strokeStyle = '#22c55e'; 
+                ctx.lineWidth = 4 * SCALE_FACTOR;
+                ctx.save();
+                ctx.beginPath();
+                
+                for(let i = 0; i < (canvas.width / (20 * SCALE_FACTOR)) + 2; i++) {
+                    const xPos = ((i * 20 * SCALE_FACTOR) + groundX) % (canvas.width + 20 * SCALE_FACTOR);
+                    if (xPos < canvas.width) {
+                        ctx.moveTo(xPos, canvas.height - GROUND_HEIGHT);
+                        ctx.lineTo(xPos, canvas.height);
+                    }
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            function drawBird() {
+                ctx.save();
+                ctx.translate(bird.x, bird.y);
+                bird.tilt = Math.min(Math.max(bird.velocity * 3, -90), 45); 
+                ctx.rotate(bird.tilt * Math.PI / 180);
+
+                const size = BIRD_RADIUS * 2; 
+                const offset = -BIRD_RADIUS; 
+
+                if (isImageLoaded) {
+                    ctx.drawImage(birdImage, offset, offset, size, size);
+                } else {
+                    ctx.fillStyle = '#ef4444'; // Red fallback color
+                    ctx.fillRect(offset, offset, size, size);
+                    ctx.fillStyle = 'white';
+                    ctx.font = `${10 * SCALE_FACTOR}px Inter`;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('🎂', 0, 0); // Emoji fallback
+                }
+
+                // --- Draw Party Hat ---
+                ctx.beginPath();
+                ctx.fillStyle = hatColor;
+                // Hat body (triangle) - positioned slightly above the character's top
+                const hatTopY = offset - (size * 0.6); // Top point of the hat
+                const hatBaseY = offset - (size * 0.1); // Base of the hat
+                const hatWidth = size * 0.6; // Width of the hat base
+                
+                ctx.moveTo(0, hatTopY); // Top point
+                ctx.lineTo(-hatWidth / 2, hatBaseY); // Bottom-left
+                ctx.lineTo(hatWidth / 2, hatBaseY); // Bottom-right
+                ctx.closePath();
+                ctx.fill();
+
+                // Hat Stripes
+                ctx.fillStyle = hatStripeColor;
+                ctx.fillRect(-hatWidth / 2, hatBaseY - (size * 0.1), hatWidth, size * 0.08); // Stripe 1
+                
+                // Pompom
+                ctx.beginPath();
+                ctx.fillStyle = pompomColor;
+                ctx.arc(0, hatTopY, size * 0.15, 0, Math.PI * 2); // Pompom at the top
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            function drawPipe(pipe) {
+                // Candle Body (Pipes)
+                const pipeGradient = ctx.createLinearGradient(pipe.x, 0, pipe.x + PIPE_WIDTH, 0);
+                pipeGradient.addColorStop(0, pipeBodyColor);
+                pipeGradient.addColorStop(1, pipeOutline);
+                ctx.fillStyle = pipeGradient;
+                ctx.strokeStyle = pipeOutline;
+                ctx.lineWidth = 3 * SCALE_FACTOR;
+                
+                const CAP_HEIGHT = CANDLE_CAP_HEIGHT; 
+                const CAP_OVERHANG = 5 * SCALE_FACTOR;
+                const WICK_WIDTH = 2 * SCALE_FACTOR;
+                const WICK_HEIGHT = 10 * SCALE_FACTOR;
+
+                // TOP CANDLE BODY
+                ctx.fillRect(pipe.x, 0, PIPE_WIDTH, pipe.top);
+                // TOP CANDLE CAP / WAX DRIP
+                ctx.beginPath();
+                ctx.rect(pipe.x - CAP_OVERHANG, pipe.top - CAP_HEIGHT, PIPE_WIDTH + 2 * CAP_OVERHANG, CAP_HEIGHT);
+                ctx.fill();
+                ctx.stroke();
+
+                // BOTTOM CANDLE BODY
+                ctx.fillRect(pipe.x, pipe.bottom, PIPE_WIDTH, canvas.height - GROUND_HEIGHT - pipe.bottom);
+                // BOTTOM CANDLE CAP / WAX DRIP
+                ctx.beginPath();
+                ctx.rect(pipe.x - CAP_OVERHANG, pipe.bottom, PIPE_WIDTH + 2 * CAP_OVERHANG, CAP_HEIGHT);
+                ctx.fill();
+                ctx.stroke();
+
+                // Add subtle shadow effect to give depth
+                ctx.shadowColor = 'rgba(0,0,0,0.5)';
+                ctx.shadowBlur = 10;
+                ctx.shadowOffsetX = 3 * SCALE_FACTOR;
+                ctx.shadowOffsetY = 3 * SCALE_FACTOR;
+                ctx.shadowColor = 'transparent'; // Clear shadows for next drawings
+                ctx.shadowBlur = 0;
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = 0;
+
+
+                // --- Draw Wick and Flame on TOP Candle ---
+                if (pipe.top > CAP_HEIGHT) { // Ensure there's enough space for wick/flame
+                    const candleCenterX = pipe.x + PIPE_WIDTH / 2;
+                    const wickY = pipe.top - CAP_HEIGHT - (WICK_HEIGHT / 2);
+
+                    // Wick
+                    ctx.fillStyle = '#4a2c00'; // Dark brown for wick
+                    ctx.fillRect(candleCenterX - WICK_WIDTH / 2, wickY - WICK_HEIGHT / 2, WICK_WIDTH, WICK_HEIGHT);
+
+                    // Flame - positioned at the top of the wick
+                    const flameBaseY = wickY - WICK_HEIGHT / 2 - (2 * SCALE_FACTOR); 
+                    const FLAME_WIDTH = 12 * SCALE_FACTOR;
+                    const FLAME_HEIGHT = 20 * SCALE_FACTOR;
+
+                    ctx.save();
+                    ctx.translate(candleCenterX, flameBaseY);
+                    
+                    // Orange outer glow
+                    ctx.fillStyle = 'rgba(249, 115, 22, 0.8)'; 
+                    ctx.beginPath();
+                    ctx.ellipse(0, FLAME_HEIGHT * 0.2, FLAME_WIDTH * 0.7, FLAME_HEIGHT * 0.7, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Yellow inner flame
+                    ctx.fillStyle = 'rgba(253, 224, 71, 0.9)'; 
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, FLAME_WIDTH * 0.4, FLAME_HEIGHT * 0.5, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    
+                    ctx.restore();
+                }
+            }
+
+            // --- GAME LOGIC FUNCTIONS ---
+
+            function addPipe() {
+                const minTopPipeHeight = (50 * SCALE_FACTOR) + CANDLE_CAP_HEIGHT; 
+                const maxTopPipeHeight = canvas.height - GROUND_HEIGHT - PIPE_GAP - (50 * SCALE_FACTOR) - CANDLE_CAP_HEIGHT; 
+                
+                // Ensure a valid range for pipe generation
+                let topPipeHeight;
+                if (minTopPipeHeight >= maxTopPipeHeight) {
+                    topPipeHeight = minTopPipeHeight; 
+                } else {
+                    topPipeHeight = Math.floor(Math.random() * (maxTopPipeHeight - minTopPipeHeight + 1)) + minTopPipeHeight;
+                }
+                
+                pipes.push({
+                    x: canvas.width,
+                    top: topPipeHeight,
+                    bottom: topPipeHeight + PIPE_GAP,
+                    passed: false
+                });
+            }
+
+            function flap() {
+                if (!isPlaying) {
+                    startGame();
+                    return;
+                }
+                bird.velocity = BIRD_LIFT;
+                playFlapSound();
+            }
+
+            function checkCollision() {
+                if (bird.y + BIRD_RADIUS >= canvas.height - GROUND_HEIGHT || bird.y - BIRD_RADIUS <= 0) {
+                    gameOver();
+                    return true;
+                }
+
+                for (let i = 0; i < pipes.length; i++) {
+                    const p = pipes[i];
+
+                    if (bird.x + BIRD_RADIUS > p.x && bird.x - BIRD_RADIUS < p.x + PIPE_WIDTH) {
+                        if (bird.y - BIRD_RADIUS < p.top || bird.y + BIRD_RADIUS > p.bottom) {
+                            gameOver();
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            function gameOver() {
+                if (!isPlaying) return;
+                isPlaying = false;
+                playGameOverSound();
+                
+                const htmlContent = `
+                    <div class="message-box">
+                        <p class="text-4xl font-black text-red-400 mb-2">HAPPY BIRTHDAY BHAVYA 🥰</p>
+                        <p class="text-xl text-white mb-4">Your score: <span class="text-yellow-300 font-bold">${score}</span></p>
+                        <button onclick="window.location.reload()" class="bg-yellow-500 hover:bg-yellow-600 text-gray-900 font-bold py-2 px-4 rounded-full text-xl shadow-lg transition duration-200">
+                            Play Again
+                        </button>
+                    </div>
+                `;
+                overlay.innerHTML = htmlContent;
+                overlay.style.pointerEvents = 'auto'; 
+            }
+
+            function startGame() {
+                isPlaying = true;
+                score = 0;
+                pipes = [];
+                frameCount = 0;
+                bird.y = canvas.height / 2;
+                bird.velocity = 0;
+                scoreDisplay.textContent = score;
+                overlay.style.pointerEvents = 'none';
+                overlay.innerHTML = '';
+                addPipe();
+                lastTime = performance.now(); 
+                requestAnimationFrame(gameLoop);
+            }
+
+            function gameLoop(timestamp) {
+                if (!isPlaying) return;
+
+                const deltaTime = timestamp - lastTime;
+                lastTime = timestamp;
+                
+                const speedFactor = deltaTime / (1000 / 60); 
+
+                bird.velocity += BIRD_GRAVITY * speedFactor;
+                bird.y += bird.velocity * speedFactor;
+
+                for (let i = pipes.length - 1; i >= 0; i--) {
+                    const p = pipes[i];
+                    p.x -= PIPE_SPEED * speedFactor; 
+                    
+                    if (!p.passed && p.x + PIPE_WIDTH < bird.x - BIRD_RADIUS) {
+                        score++;
+                        p.passed = true;
+                        scoreDisplay.textContent = score;
+                        playScoreSound();
+                    }
+
+                    if (p.x + PIPE_WIDTH < 0) {
+                        pipes.splice(i, 1);
+                    }
+                }
+                
+                groundX = (groundX - (PIPE_SPEED * speedFactor)) % (40 * SCALE_FACTOR);
+                updateConfetti(); 
+
+                frameCount++;
+                if (frameCount % (Math.floor(PIPE_SPACING / (PIPE_SPEED * speedFactor))) === 0) {
+                    addPipe();
+                }
+
+                if (checkCollision()) {
+                    return;
+                }
+
+                ctx.clearRect(0, 0, canvas.width, canvas.height); 
+
+                const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height - GROUND_HEIGHT);
+                gradient.addColorStop(0, skyColorTop);
+                gradient.addColorStop(1, skyColorBottom);
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, 0, canvas.width, canvas.height - GROUND_HEIGHT);
+
+                drawConfetti(); 
+
+                pipes.forEach(drawPipe);
+                drawGround();
+                drawBird();
+
+                requestAnimationFrame(gameLoop);
+            }
+            
+            // --- EVENT LISTENERS ---
+            
+            window.addEventListener('resize', setCanvasSize);
+
+            document.addEventListener('keydown', (e) => {
+                if (e.code === 'Space') {
+                    e.preventDefault();
+                    flap();
+                }
+            });
+
+            canvas.addEventListener('mousedown', flap);
+            canvas.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                flap();
+            });
+
+            // --- INITIALIZATION ---
+
+            function showStartScreen() {
+                const htmlContent = `
+                    <div class="message-box">
+                        <p class="text-4xl font-black text-yellow-300 mb-2">HAPPY BIRTHDAY BHAVYA!</p>
+                        <p class="text-xl text-white mb-4">Fly the birthday cake through the burning candles!</p>
+                        <button id="startButton" class="bg-yellow-500 hover:bg-yellow-600 text-gray-900 font-bold py-3 px-6 rounded-full text-xl shadow-lg transition duration-200">
+                            START GAME
+                        </button>
+                        <p class="text-sm mt-3 text-gray-400">
+                            Requires: 
+                            <span class="font-mono bg-gray-600 px-1 rounded">character.png</span>, 
+                            <span class="font-mono bg-gray-600 px-1 rounded">flap.wav</span>, 
+                            <span class="font-mono bg-gray-600 px-1 rounded">score.wav</span>, 
+                            <span class="font-mono bg-gray-600 px-1 rounded">gameover.wav</span>.
+                        </p>
+                    </div>
+                `;
+                overlay.innerHTML = htmlContent;
+                overlay.style.pointerEvents = 'auto';
+                
+                document.getElementById('startButton').addEventListener('click', startGame);
+                
+                document.addEventListener('keydown', function startKeyHandler(e) {
+                    if (e.code === 'Space' && !isPlaying) {
+                        startGame();
+                        document.removeEventListener('keydown', startKeyHandler);
+                    }
+                });
+            }
+
+            window.onload = function() {
+                setCanvasSize(); 
+                setupImageLoader(); 
+                setupAudioPlayers(); 
+                initConfetti(); 
+                showStartScreen();
+            }
+
+        })();
+    </script>
+</body>
+</html>
